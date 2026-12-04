@@ -7,7 +7,7 @@ toolchain go1.27.4
 require (
 	github.com/go-git/go-git/v5 v5.19.4
 	github.com/go-resty/resty/v2 v2.17.2
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	go.yaml.in/yaml/v4 v4.0.0
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3
