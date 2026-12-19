@@ -50,29 +50,53 @@ func CheckoutWorkBranch(job schema.Job) error {
 		return err
 	}
 
-	// sanity check: the repo should be in a clean state
+	// HEAD after a fresh clone is the default branch
+	head, err := realRepo.Head()
+	if err != nil {
+		return fmt.Errorf("error resolving HEAD: %w", err)
+	}
+	if !head.Name().IsBranch() {
+		return fmt.Errorf("expected HEAD to be a branch, got %v", head.Name())
+	}
+
+	baseRefName := plumbing.NewRemoteReferenceName("origin", head.Name().Short())
+	baseRef, err := realRepo.Reference(baseRefName, true)
+	if err != nil {
+		return fmt.Errorf("error resolving base ref %s: %w", baseRefName, err)
+	}
+
+	workRefName := plumbing.NewBranchReferenceName(job.WorkBranchName)
+	workBranchExisted, err := branchExists(realRepo, job.WorkBranchName)
+	if err != nil {
+		return fmt.Errorf("error checking whether work branch exists: %w", err)
+	}
+
+	// create or force-move the work branch to the base tip (no worktree change yet)
+	err = realRepo.Storer.SetReference(plumbing.NewHashReference(workRefName, baseRef.Hash()))
+	if err != nil {
+		return fmt.Errorf("error pointing work branch at base: %w", err)
+	}
+
+	slog.Info("checking out work branch for chore", "branch", job.WorkBranchName, "created", !workBranchExisted)
+
+	// create the branch using "force: true" to discard the stale index/worktree and rewrite them for the new commit
+	branchRefName := plumbing.NewBranchReferenceName(job.WorkBranchName)
+	err = worktree.Checkout(&git.CheckoutOptions{
+		Branch: branchRefName,
+		Force:  true,
+		Create: !workBranchExisted,
+	})
+	if err != nil {
+		return fmt.Errorf("error checking out work branch: %w", err)
+	}
+
+	// sanity check: we are at base, so this must be clean
 	status, err := worktree.Status()
 	if err != nil {
 		return fmt.Errorf("error checking repo status: %w", err)
 	}
 	if !status.IsClean() {
-		return fmt.Errorf("refusing to checkout a new branch on an unclean repo; status:\n%s", status.String())
-	}
-
-	branchExists, err := branchExists(realRepo, job.WorkBranchName)
-	if err != nil {
-		return fmt.Errorf("error checking whether chore branch already exists: %w", err)
-	}
-
-	slog.Info("checking out work branch for chore", "branch", job.WorkBranchName, "created", !branchExists)
-
-	branchRefName := plumbing.NewBranchReferenceName(job.WorkBranchName)
-	err = worktree.Checkout(&git.CheckoutOptions{
-		Branch: branchRefName,
-		Create: !branchExists,
-	})
-	if err != nil {
-		return fmt.Errorf("error checking out work branch: %w", err)
+		return fmt.Errorf("repo unclean after checkout; status:\n%s", status.String())
 	}
 
 	return nil
@@ -195,9 +219,12 @@ func fetchAll(repo schema.Repo) error {
 	}
 
 	err = origin.Fetch(&git.FetchOptions{
-		RefSpecs: []config.RefSpec{"+refs/heads/*:refs/remotes/origin/*", "+refs/*:refs/*"},
-		Auth:     repo.Auth.ToTransportAuth(),
-		Prune:    true,
+		RefSpecs: []config.RefSpec{
+			"+refs/heads/*:refs/remotes/origin/*",
+			"+refs/tags/*:refs/tags/*",
+		},
+		Auth:  repo.Auth.ToTransportAuth(),
+		Prune: true,
 	})
 	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		return fmt.Errorf("error fetching repo refs: %w", err)
