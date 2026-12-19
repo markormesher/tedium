@@ -84,7 +84,6 @@ func CheckoutWorkBranch(job schema.Job) error {
 	err = worktree.Checkout(&git.CheckoutOptions{
 		Branch: branchRefName,
 		Force:  true,
-		Create: !workBranchExisted,
 	})
 	if err != nil {
 		return fmt.Errorf("error checking out work branch: %w", err)
